@@ -346,15 +346,15 @@ func _build_main_menu() -> void:
 	_menu_title = Label.new()
 	_menu_title.text = "ЗАБРОШЕННАЯ ШКОЛА"
 	_menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_menu_title.add_theme_font_size_override("font_size", 30)
+	_menu_title.add_theme_font_size_override("font_size", 28)
 	_menu_title.add_theme_color_override("font_color", Color(0.95, 0.22, 0.20))
 	vb.add_child(_menu_title)
 
 	_menu_subtitle = Label.new()
-	_menu_subtitle.text = "Garry's Mod / Nextbot Horror"
+	_menu_subtitle.text = "horror escape"
 	_menu_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_menu_subtitle.add_theme_font_size_override("font_size", 14)
-	_menu_subtitle.add_theme_color_override("font_color", Color(0.72, 0.78, 0.86))
+	_menu_subtitle.add_theme_font_size_override("font_size", 16)
+	_menu_subtitle.add_theme_color_override("font_color", Color(0.76, 0.80, 0.88))
 	vb.add_child(_menu_subtitle)
 
 	_records_label = Label.new()
@@ -367,7 +367,7 @@ func _build_main_menu() -> void:
 	monster_lbl.text = "Выбор персонажа / Монстра:"
 	vb.add_child(monster_lbl)
 	_monster_btn = OptionButton.new()
-	_monster_btn.add_item("NEXTBOT (CLASSIC)", GameSettings.MonsterType.NEXTBOT)
+	_monster_btn.add_item("СУЩНОСТЬ (CLASSIC)", GameSettings.MonsterType.NEXTBOT)
 	_monster_btn.add_item("FREDBEAR (IMPOSSIBLE)", GameSettings.MonsterType.FREDBEAR)
 	_monster_btn.selected = GameSettings.monster_type
 	_monster_btn.item_selected.connect(func(idx: int):
@@ -393,7 +393,7 @@ func _build_main_menu() -> void:
 	diff_lbl.text = "Сложность:"
 	vb.add_child(diff_lbl)
 	_diff_btn = OptionButton.new()
-	_diff_btn.add_item("Обычный (классический Nextbot)", GameSettings.Difficulty.NORMAL)
+	_diff_btn.add_item("Обычный (стандартный преследователь)", GameSettings.Difficulty.NORMAL)
 	_diff_btn.add_item("Кошмар (быстрый преследователь)", GameSettings.Difficulty.NIGHTMARE)
 	_diff_btn.selected = GameSettings.difficulty
 	_diff_btn.item_selected.connect(func(idx: int):
@@ -432,7 +432,7 @@ func _build_main_menu() -> void:
 	vb.add_child(_vol_slider)
 
 	_bhop_check = CheckBox.new()
-	_bhop_check.text = "Авто-распрыжка при удержании Пробела (GMod style)"
+	_bhop_check.text = "Авто-распрыжка при удержании Пробела"
 	_bhop_check.button_pressed = GameSettings.auto_bhop
 	_bhop_check.toggled.connect(func(on: bool):
 		GameSettings.auto_bhop = on
@@ -627,7 +627,7 @@ func show_gameplay_hud() -> void:
 	_jumpscare_root.visible = false
 	_jumpscare_active = false
 	var mode_name := "ПОБЕГ ИЗ ШКОЛЫ" if GameSettings.game_mode == GameSettings.GameMode.ESCAPE else "БЕСКОНЕЧНАЯ ПОГОНЯ"
-	var mon_name := "FREDBEAR (IMPOSSIBLE)" if GameSettings.monster_type == GameSettings.MonsterType.FREDBEAR else "NEXTBOT (CLASSIC)"
+	var mon_name := "FREDBEAR (IMPOSSIBLE)" if GameSettings.monster_type == GameSettings.MonsterType.FREDBEAR else "СУЩНОСТЬ (CLASSIC)"
 	_mode_label.text = "РЕЖИМ: %s | %s" % [mode_name, mon_name]
 	_keys_label.visible = (GameSettings.game_mode == GameSettings.GameMode.ESCAPE)
 

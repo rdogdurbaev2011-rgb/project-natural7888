@@ -20,6 +20,11 @@ const GROUND_FRICTION := 7.2
 const AIR_ACCEL := 19.5
 const AIR_WISH_CAP := 2.65
 
+## Максимальная высота препятствия (в метрах, 1 unit = 1 м), на которое игрок шагает автоматически.
+@export_range(0.05, 0.5, 0.01) var max_step_height: float = 0.20
+## Коэффициент управления в воздухе: 0.0 = вектор полёта полностью заблокирован до приземления.
+@export_range(0.0, 1.0, 0.05) var air_control: float = 0.0
+
 const STAND_HEIGHT := 1.82
 const CROUCH_HEIGHT := 1.00
 const STAND_EYE_Y := 1.56
@@ -57,6 +62,7 @@ var _keys_found: int = 0
 var _keys_total: int = 5
 var _heartbeat_timer: float = 0.0
 var _loud_flash_timer: float = 0.0
+var _step_cam_offset: float = 0.0
 
 var _col_shape: CollisionShape3D
 var _capsule: CapsuleShape3D
@@ -278,7 +284,7 @@ func _handle_movement(delta: float) -> void:
 	if wish_dir.length_squared() > 0.001:
 		wish_dir = wish_dir.normalized()
 
-	var on_floor := is_on_floor()
+	var on_floor := is_on_floor() and velocity.y <= 0.1
 	var wants_sprint := Input.is_action_pressed("sprint") and not is_crouching and input_vec.y < -0.1
 	var can_sprint := wants_sprint and not is_exhausted and stamina > 0.5
 
@@ -314,6 +320,8 @@ func _handle_movement(delta: float) -> void:
 	elif _jump_buffer_timer > 0.0:
 		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
 
+	var was_grounded_before_move := on_floor
+
 	if on_floor:
 		if not _was_on_floor:
 			_land_dip = clampf(absf(velocity.y) * 0.014, 0.03, 0.14)
@@ -325,8 +333,10 @@ func _handle_movement(delta: float) -> void:
 
 		if _jump_buffer_timer > 0.0:
 			velocity.y = JUMP_VELOCITY
+			floor_snap_length = 0.0
 			_jump_buffer_timer = 0.0
 			on_floor = false
+			was_grounded_before_move = false
 			if can_sprint:
 				stamina = maxf(0.0, stamina - 4.5)
 			var silent_jump := is_stealth_silent()
@@ -343,12 +353,14 @@ func _handle_movement(delta: float) -> void:
 				horiz_vel *= (new_speed / speed)
 			horiz_vel = _source_accelerate(horiz_vel, wish_dir, target_speed, GROUND_ACCEL, delta)
 	else:
-		# Air acceleration (Source/Quake strafe bhop physics)
+		# Гравитация и блокировка управления направлением в воздухе (air_control = 0.0 по умолчанию)
+		floor_snap_length = 0.0 if velocity.y > 0.0 else 0.28
 		velocity.y -= GRAVITY * delta
-		horiz_vel = _source_air_accelerate(horiz_vel, wish_dir, target_speed, AIR_ACCEL, delta)
+		if air_control > 0.001:
+			horiz_vel = _source_air_accelerate(horiz_vel, wish_dir, target_speed, AIR_ACCEL * air_control, delta)
 
 		# Smooth parkour ledge-vault boost when jumping toward a low window sill or desk
-		if input_vec.y < -0.2 and velocity.y > -2.5:
+		if input_vec.y < -0.2 and velocity.y > -2.5 and horiz_vel.length() > 1.0:
 			_vault_low_ray.rotation.y = 0.0
 			_vault_high_ray.rotation.y = 0.0
 			if _vault_low_ray.is_colliding() and not _vault_high_ray.is_colliding():
@@ -361,11 +373,85 @@ func _handle_movement(delta: float) -> void:
 	velocity.z = horiz_vel.z
 	_was_on_floor = is_on_floor()
 
+	var pre_move_xform := global_transform
+	var pre_move_horiz := Vector3(velocity.x, 0.0, velocity.z)
+
 	move_and_slide()
+
+	# Автоматическое преодоление мелких препятствий (step-up до max_step_height = 0.20 м)
+	if was_grounded_before_move and velocity.y <= 0.1:
+		_try_step_up(pre_move_xform, pre_move_horiz, wish_dir, delta)
 
 	var final_horiz := Vector2(velocity.x, velocity.z).length()
 	speed_changed.emit(final_horiz)
 	_update_footsteps(delta, final_horiz)
+
+
+func _try_step_up(pre_xform: Transform3D, pre_horiz_vel: Vector3, wish_dir: Vector3, delta: float) -> void:
+	if max_step_height <= 0.01:
+		return
+	var desired_horiz := pre_horiz_vel * delta
+	# Если игрок только начал жать движение вплотную к бортику, даём минимальный пробный шаг
+	if desired_horiz.length_squared() < 0.0001 and wish_dir.length_squared() > 0.01:
+		desired_horiz = wish_dir * 0.08
+	if desired_horiz.length_squared() < 0.00001:
+		return
+
+	var raw_moved := Vector2(
+		global_position.x - pre_xform.origin.x,
+		global_position.z - pre_xform.origin.z
+	).length()
+	# Если move_and_slide() не упёрся в препятствие и прошёл почти весь путь — подъём не нужен
+	if not is_on_wall() and raw_moved >= desired_horiz.length() * 0.85:
+		return
+
+	# 1. Поднимаем тестовую капсулу вверх на max_step_height (проверка потолка)
+	var up_res := PhysicsTestMotionResult3D.new()
+	var up_vec := Vector3(0.0, max_step_height + 0.02, 0.0)
+	var up_params := PhysicsTestMotionParameters3D.new()
+	up_params.from = pre_xform
+	up_params.motion = up_vec
+	var up_hit := PhysicsServer3D.body_test_motion(get_rid(), up_params, up_res)
+	var up_travel := up_res.get_travel() if up_hit else up_vec
+	if up_travel.y < 0.03:
+		return
+
+	# 2. Продвигаемся горизонтально на поднятой высоте
+	var raised_xform := pre_xform.translated(up_travel)
+	var fwd_params := PhysicsTestMotionParameters3D.new()
+	fwd_params.from = raised_xform
+	fwd_params.motion = desired_horiz
+	var fwd_res := PhysicsTestMotionResult3D.new()
+	var fwd_hit := PhysicsServer3D.body_test_motion(get_rid(), fwd_params, fwd_res)
+	var fwd_travel := fwd_res.get_travel() if fwd_hit else desired_horiz
+	var fwd_horiz_len := Vector2(fwd_travel.x, fwd_travel.z).length()
+	# Более высокое препятствие (> 0.2 м) всё ещё блокирует на поднятой высоте -> выходим
+	if fwd_horiz_len <= raw_moved + 0.004:
+		return
+
+	# 3. Опускаемся вниз на поверхность препятствия
+	var fwd_xform := raised_xform.translated(fwd_travel)
+	var down_params := PhysicsTestMotionParameters3D.new()
+	down_params.from = fwd_xform
+	down_params.motion = Vector3(0.0, -(up_travel.y + 0.03), 0.0)
+	var down_res := PhysicsTestMotionResult3D.new()
+	if not PhysicsServer3D.body_test_motion(get_rid(), down_params, down_res):
+		return
+
+	# Проверяем, что встали на проходимый пол (не на вертикальную стену)
+	if down_res.get_collision_normal().angle_to(Vector3.UP) > floor_max_angle:
+		return
+
+	var final_y_delta := up_travel.y + down_res.get_travel().y
+	if final_y_delta <= 0.005 or final_y_delta > max_step_height + 0.02:
+		return
+
+	# 4. Применяем подъём, сохраняя скорость и сглаживая скачок камеры
+	global_transform = fwd_xform.translated(down_res.get_travel())
+	velocity.x = pre_horiz_vel.x
+	velocity.z = pre_horiz_vel.z
+	velocity.y = 0.0
+	_step_cam_offset = clampf(_step_cam_offset - final_y_delta, -max_step_height, 0.0)
 
 
 func _source_accelerate(cur_vel: Vector3, wish_dir: Vector3, wish_speed: float, accel: float, delta: float) -> Vector3:
@@ -429,6 +515,7 @@ func _handle_camera_fx(delta: float) -> void:
 	if is_on_floor() and horiz_speed > 1.0:
 		_bob_time += delta * horiz_speed * 1.45
 	_land_dip = lerpf(_land_dip, 0.0, clampf(delta * 11.0, 0.0, 1.0))
+	_step_cam_offset = lerpf(_step_cam_offset, 0.0, clampf(delta * 18.0, 0.0, 1.0))
 
 	var bob_y := sin(_bob_time * 2.0) * 0.032 * clampf(horiz_speed / SPRINT_SPEED, 0.0, 1.0)
 	var bob_x := cos(_bob_time) * 0.022 * clampf(horiz_speed / SPRINT_SPEED, 0.0, 1.0)
@@ -461,11 +548,11 @@ func _handle_camera_fx(delta: float) -> void:
 	else:
 		_jerk_offset = _jerk_offset.lerp(Vector3.ZERO, clampf(delta * 7.0, 0.0, 1.0))
 
-	_head.position.y = _current_eye_y + bob_y - _land_dip
+	_head.position.y = _current_eye_y + bob_y - _land_dip + _step_cam_offset
 	_camera.position = Vector3(bob_x, 0.0, 0.0) + shake_vec
 
 	# Source-style strafe camera tilt + speed FOV kick (+ jumpscare roll jolt)
-	var strafe := Input.get_axis("move_left", "move_right")
+	var strafe := Input.get_axis("move_left", "move_right") if (is_on_floor() or air_control > 0.001) else 0.0
 	var target_roll := -strafe * deg_to_rad(1.6)
 	_camera.rotation.z = lerpf(_camera.rotation.z, target_roll, clampf(delta * 10.0, 0.0, 1.0)) + _roll_jolt
 
